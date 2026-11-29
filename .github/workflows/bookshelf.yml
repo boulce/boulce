@@ -14,8 +14,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/bookshelf.py
-        env:
-          KAKAO_REST_API_KEY: ${{ secrets.KAKAO_REST_API_KEY }}
       - name: commit if changed
         run: |
           git diff --quiet bookshelf.svg && exit 0

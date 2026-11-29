@@ -1,14 +1,5 @@
-"""books.md -> bookshelf.svg (stdlib only).
-
-Optional: KAKAO_REST_API_KEY env fills in missing authors via Kakao book search.
-"""
+"""books.md -> bookshelf.svg (stdlib only)."""
 import hashlib
-import json
-import os
-import re
-import sys
-import urllib.parse
-import urllib.request
 from html import escape
 from pathlib import Path
 
@@ -37,19 +28,6 @@ def parse(text):
             if title.strip():
                 piles[cur].append({"title": title.strip(), "author": author.strip()})
     return piles
-
-
-def kakao_author(title, key):
-    url = "https://dapi.kakao.com/v3/search/book?" + urllib.parse.urlencode(
-        {"query": title, "target": "title", "size": 1})
-    req = urllib.request.Request(url, headers={"Authorization": f"KakaoAK {key}"})
-    try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            docs = json.load(r).get("documents", [])
-        return ", ".join(docs[0]["authors"]) if docs else ""
-    except Exception as e:  # never fail the build over enrichment
-        print(f"kakao lookup failed for {title!r}: {e}", file=sys.stderr)
-        return ""
 
 
 def h(s, n):
@@ -147,12 +125,6 @@ def render(piles):
 
 def main():
     piles = parse(SRC.read_text(encoding="utf-8"))
-    key = os.environ.get("KAKAO_REST_API_KEY")
-    if key:
-        for books in piles.values():
-            for b in books:
-                if not b["author"]:
-                    b["author"] = kakao_author(b["title"], key)
     OUT.write_text(render(piles) + "\n", encoding="utf-8")
     print(f"wrote {OUT.name}: " + ", ".join(f"{k}={len(v)}" for k, v in piles.items()))
 
