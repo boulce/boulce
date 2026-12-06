@@ -46,39 +46,81 @@ def text_w(s, size):
     return w * size
 
 
-def fit(s, size, max_w):
-    if text_w(s, size) <= max_w:
-        return s
-    while s and text_w(s + "…", size) > max_w:
-        s = s[:-1]
-    return s.rstrip() + "…"
+def wrap(s, size, max_w):
+    """Word-wrap s to lines no wider than max_w; split a word only if it alone is too wide."""
+    lines, cur = [], ""
+    for word in s.split():
+        cand = f"{cur} {word}" if cur else word
+        if text_w(cand, size) <= max_w:
+            cur = cand
+            continue
+        if cur:
+            lines.append(cur)
+        while text_w(word, size) > max_w:
+            i = len(word)
+            while i > 1 and text_w(word[:i], size) > max_w:
+                i -= 1
+            lines.append(word[:i])
+            word = word[i:]
+        cur = word
+    if cur:
+        lines.append(cur)
+    return lines
 
 
-def book_svg(b, cx, y, ribbon):
+def balanced(s, size, max_w):
+    """Same line count as greedy wrap, but with lines as even as possible."""
+    lines = wrap(s, size, max_w)
+    w = max_w
+    longest = max(text_w(word, size) for word in s.split())
+    while w - 4 >= longest and len(wrap(s, size, w - 4)) == len(lines):
+        w -= 4
+        lines = wrap(s, size, w)
+    return lines
+
+
+TSIZE, TLINE = 13, 16
+ASIZE, ALINE = 10, 12
+MAX_BW, AUTHOR_W = 262, 84
+
+
+def layout(b):
     t = b["title"]
-    asize = 10
-    author = fit(b["author"], asize, 70) if b["author"] else ""
-    for tsize in (13, 12, 11):  # shrink long titles before truncating
-        need = text_w(t, tsize) + 36 + (text_w(author, asize) + 10 if author else 0)
-        if need <= 262:
-            break
-    bw = min(262, max(200 + h(t + "w", 51), int(need) + 1))
-    bh = 26 + h(t + "h", 9)
-    x = cx - bw / 2 + (h(t + "x", 25) - 12) * (262 - bw) / 62
+    alines = balanced(b["author"], ASIZE, AUTHOR_W) if b["author"] else []
+    acol = max((text_w(l, ASIZE) for l in alines), default=0)
+    agap = acol + 10 if alines else 0
+    one_line = text_w(t, TSIZE) + 36 + agap
+    if one_line <= MAX_BW:
+        bw = min(MAX_BW, max(200 + h(t + "w", 51), int(one_line) + 1))
+        tlines = [t]
+    else:
+        bw = MAX_BW
+        tlines = balanced(t, TSIZE, bw - 36 - agap)
+    bh = max(26 + h(t + "h", 9), len(tlines) * TLINE + 12, len(alines) * ALINE + 12)
+    return {"bw": bw, "bh": bh, "tlines": tlines, "alines": alines}
+
+
+def book_svg(b, lay, cx, y, ribbon):
+    t = b["title"]
+    bw, bh = lay["bw"], lay["bh"]
+    x = cx - bw / 2 + (h(t + "x", 25) - 12) * (MAX_BW - bw) / 62
     color = PALETTE[h(t, len(PALETTE))]
-    room = bw - 34 - (text_w(author, asize) + 10 if author else 0)
-    title = fit(t, tsize, room)
-    ty = y + bh / 2 + tsize * 0.36
+    ty = y + (bh - len(lay["tlines"]) * TLINE) / 2 + TLINE * 0.78
+    ay = y + (bh - len(lay["alines"]) * ALINE) / 2 + ALINE * 0.8
+    tspans = "".join(f'<tspan x="{x + 16:.1f}" dy="{0 if i == 0 else TLINE}">{escape(l)}</tspan>'
+                     for i, l in enumerate(lay["tlines"]))
     parts = [
         f'<g><title>{escape(t)}{" — " + escape(b["author"]) if b["author"] else ""}</title>',
         f'<rect x="{x:.1f}" y="{y}" width="{bw}" height="{bh}" rx="3" fill="{color}"/>',
         f'<rect x="{x + 7:.1f}" y="{y}" width="2" height="{bh}" fill="#fff" opacity=".18"/>',
         f'<rect x="{x + bw - 9:.1f}" y="{y}" width="2" height="{bh}" fill="#fff" opacity=".18"/>',
-        f'<text x="{x + 16:.1f}" y="{ty:.1f}" font-size="{tsize}" font-weight="600" fill="#fff">{escape(title)}</text>',
+        f'<text y="{ty:.1f}" font-size="{TSIZE}" font-weight="600" fill="#fff">{tspans}</text>',
     ]
-    if author:
-        parts.append(f'<text x="{x + bw - 16:.1f}" y="{ty:.1f}" font-size="{asize}" '
-                     f'fill="#fff" opacity=".72" text-anchor="end">{escape(author)}</text>')
+    if lay["alines"]:
+        aspans = "".join(f'<tspan x="{x + bw - 16:.1f}" dy="{0 if i == 0 else ALINE}">{escape(l)}</tspan>'
+                         for i, l in enumerate(lay["alines"]))
+        parts.append(f'<text y="{ay:.1f}" font-size="{ASIZE}" fill="#fff" opacity=".72" '
+                     f'text-anchor="end">{aspans}</text>')
     if ribbon:
         rx = x + bw - 30
         parts.append(f'<path d="M{rx:.1f} {y} v-14 l5 4 l5 -4 v14 z" fill="#D9493B"/>')
@@ -92,10 +134,11 @@ def render(piles):
         books = piles[key]
         hidden = max(0, len(books) - MAX_PER_PILE)
         shown = books[hidden:]  # newest (bottom of list) sits on top
-        heights = [26 + h(b["title"] + "h", 9) for b in shown]
-        stacks.append((key, shown, heights, hidden))
+        layouts = [layout(b) for b in shown]
+        heights = [l["bh"] for l in layouts]
+        stacks.append((key, shown, layouts, heights, hidden))
 
-    pile_h = max([sum(hs) + (22 if hid else 0) for _, _, hs, hid in stacks] + [60])
+    pile_h = max([sum(hs) + (22 if hid else 0) for _, _, _, hs, hid in stacks] + [60])
     shelf_y = 24 + pile_h
     H = shelf_y + 52
     out = [
@@ -103,12 +146,12 @@ def render(piles):
         "<style>.lbl{fill:#57606a}.cnt{fill:#8c959f}.shelf{fill:#d0d7de}.empty{stroke:#d0d7de}"
         "@media (prefers-color-scheme:dark){.lbl{fill:#c9d1d9}.cnt{fill:#7d8590}.shelf{fill:#30363d}.empty{stroke:#30363d}}</style>",
     ]
-    for i, (key, shown, heights, hidden) in enumerate(stacks):
+    for i, (key, shown, layouts, heights, hidden) in enumerate(stacks):
         cx = COL * i + COL / 2
         y = shelf_y
-        for b, bh in zip(shown, heights):
-            y -= bh
-            out.append(book_svg(b, cx, y, ribbon=(key == "reading")))
+        for b, lay in zip(shown, layouts):
+            y -= lay["bh"]
+            out.append(book_svg(b, lay, cx, y, ribbon=(key == "reading")))
         if not shown:
             out.append(f'<rect class="empty" x="{cx - 100}" y="{shelf_y - 30}" width="200" height="30" rx="3" '
                        f'fill="none" stroke-dasharray="4 4"/>')
